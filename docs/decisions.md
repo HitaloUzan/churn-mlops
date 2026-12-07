@@ -63,10 +63,8 @@ equally important will miss the drift that actually matters.
 `candidate_metric > champion_metric` (strict inequality) on `recall` — the same
 priority metric Project 1 optimized for (a missed churner costs more than a false
 positive). A tie keeps the existing champion; "no worse" is not the bar, "better" is.
-In the one real run recorded in this repo's committed state, the candidate trained on
-drift-injected data actually scored *worse* (recall 0.8204 vs. champion 0.8311) and
-was correctly rejected — see the README for why that's a feature of the demo, not a
-disappointing result: it's proof the governance gate isn't a rubber stamp.
+**Superseded by ADR-011** for the case where a champion exists: the strict point
+comparison is kept only as the fallback when paired predictions aren't available.
 
 ## ADR-007: MLflow registry state (mlflow.db, mlruns/) is NOT committed — unlike
 ## Projects 1–3's trained-model artifacts
@@ -122,3 +120,21 @@ Same situation as the other four projects: only Python 3.14.4 is installed here,
 every dependency (mlflow, evidently, xgboost, scikit-learn, fastapi) resolved
 prebuilt `cp314` wheels with no compilation issues. `Dockerfile` uses the matching
 `python:3.14-slim` base image.
+
+
+## ADR-011: Promotion needs a paired-bootstrap CI above zero, not just a higher point estimate
+
+The first recorded run had the candidate *losing* on recall (0.8204 vs. 0.8311). A
+later rerun with the exact same pinned dependencies on another machine produced the
+opposite (0.8311 vs. 0.8150) and the strict `>` gate promoted it. Both outcomes were
+noise: the gap is ~6 customers out of 373 churners in `eval_holdout`.
+
+`governance.paired_bootstrap_delta` now resamples `eval_holdout` rows 2,000 times,
+scoring champion and candidate on the *same* resample, and the pipeline promotes only
+if the 2.5th percentile of the recall difference exceeds `PROMOTION_MIN_DELTA` (0.0).
+Pairing matters: both models err on many of the same customers, so the paired
+interval is much tighter than comparing two independent CIs.
+
+For the drift-injected run: delta +0.0161, 95% CI [−0.0055, +0.0382] → not promoted.
+Rejected alternatives: a fixed margin (e.g. +0.01) — arbitrary and blind to holdout
+size; McNemar's test — answers "do they disagree" rather than "is recall better".

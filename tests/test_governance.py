@@ -80,3 +80,43 @@ def test_promote_if_better_rejects_when_candidate_ties_champion():
     result = promote_if_better(client, candidate_version="2", candidate_metrics={"recall": 0.80})
 
     assert result["promoted"] is False
+
+
+def test_paired_bootstrap_delta_is_zero_for_identical_predictions():
+    from mlops.governance import paired_bootstrap_delta
+
+    y = [1, 0, 1, 1, 0, 1, 0, 0, 1, 1]
+    pred = [1, 0, 0, 1, 0, 1, 1, 0, 1, 0]
+    result = paired_bootstrap_delta(y, pred, pred, n_boot=200)
+
+    assert result["delta"] == 0
+    assert result["ci_low"] == 0 and result["ci_high"] == 0
+
+
+def test_promote_with_bootstrap_rejects_when_ci_crosses_zero():
+    client = MagicMock()
+    client.get_model_version_by_alias.return_value = _mock_model_version("1", "run-1")
+    client.get_run.return_value = _mock_run({"recall": 0.80})
+    bootstrap = {"delta": 0.016, "ci_low": -0.012, "ci_high": 0.043, "n_boot": 2000}
+
+    result = promote_if_better(
+        client, candidate_version="2", candidate_metrics={"recall": 0.816}, bootstrap=bootstrap
+    )
+
+    assert result["promoted"] is False
+    assert "does not clear" in result["reason"]
+    client.set_registered_model_alias.assert_called_once_with("churn-classifier", "challenger", "2")
+
+
+def test_promote_with_bootstrap_promotes_when_ci_clears_margin():
+    client = MagicMock()
+    client.get_model_version_by_alias.return_value = _mock_model_version("1", "run-1")
+    client.get_run.return_value = _mock_run({"recall": 0.70})
+    bootstrap = {"delta": 0.12, "ci_low": 0.08, "ci_high": 0.16, "n_boot": 2000}
+
+    result = promote_if_better(
+        client, candidate_version="2", candidate_metrics={"recall": 0.82}, bootstrap=bootstrap
+    )
+
+    assert result["promoted"] is True
+    client.set_registered_model_alias.assert_called_once_with("churn-classifier", "champion", "2")

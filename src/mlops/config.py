@@ -19,6 +19,8 @@ CHAMPION_ALIAS = "champion"
 CHALLENGER_ALIAS = "challenger"
 
 PROMOTION_METRIC = "recall"  # matches Project 1's priority metric (false negatives cost more)
+PROMOTION_MIN_DELTA = 0.0  # CI lower bound of the recall gain must clear this (ADR-011)
+BOOTSTRAP_N = 2000
 
 DRIFT_SHARE_THRESHOLD = 0.3  # fraction of columns that must show significant drift to trigger retraining
 

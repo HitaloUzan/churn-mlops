@@ -15,12 +15,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import mlflow
+import mlflow.sklearn
 from mlflow.tracking import MlflowClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
-from mlops.config import EXPERIMENT_NAME, MLFLOW_TRACKING_URI, PROMOTION_METRIC
-from mlops.data_splits import make_splits
-from mlops.governance import promote_if_better
+from mlops.config import CHAMPION_ALIAS, EXPERIMENT_NAME, MLFLOW_TRACKING_URI, MODEL_NAME, PROMOTION_METRIC
+from mlops.data_splits import X_y, make_splits
+from mlops.governance import get_champion, paired_bootstrap_delta, promote_if_better
 from mlops.train import log_and_register, train_and_evaluate
 from monitoring.drift import compute_drift, save_html_report
 from monitoring.simulate_drift import inject_drift
@@ -98,7 +99,17 @@ def main():
         )
         print(f"Registered candidate v{candidate_version} (run {run_id})")
 
-        decision = promote_if_better(client, candidate_version, candidate_metrics, PROMOTION_METRIC)
+        bootstrap = None
+        if get_champion(client)[0] is not None:
+            champion = mlflow.sklearn.load_model(f"models:/{MODEL_NAME}@{CHAMPION_ALIAS}")
+            X_eval, y_eval = X_y(eval_holdout)
+            bootstrap = paired_bootstrap_delta(
+                y_eval, champion.predict(X_eval), candidate_pipeline.predict(X_eval)
+            )
+
+        decision = promote_if_better(
+            client, candidate_version, candidate_metrics, PROMOTION_METRIC, bootstrap=bootstrap
+        )
         print(f"Governance decision: {decision}")
 
         summary["retrained"] = True

@@ -40,7 +40,7 @@ flowchart LR
 | **Evidently** | Data drift detection — but the naive "% of columns drifted" default missed the exact drift this project injected in testing; the actual trigger is importance-weighted (ADR-005), which is the most important finding in this repo. |
 | **XGBoost** (same as Project 1) | Reused, not replaced — this project is about the lifecycle around the model, not a different model. |
 | **FastAPI** | `/predict` (serves whichever version holds `champion`), `/model-history`, `/drift-status` — a small API on top of registry state MLflow's own UI already visualizes (ADR-008). |
-| **GitHub Actions** | `retrain.yml` — scheduled + manually dispatchable, runs the drift-check → retrain → governance pipeline and commits the updated registry state back to the repo. |
+| **GitHub Actions** | `retrain.yml` — scheduled + manually dispatchable, rebuilds the registry, runs drift-check → retrain → governance, and publishes the decision in the run summary plus the registry snapshot and drift report as a downloadable artifact (never commits — ADR-007). |
 | **Docker (multi-stage, trains inside the container)** | Not just packaging — a real bug (ADR-009) required this: MLflow's SQLite backend stores absolute artifact paths, so copying the host's `mlflow.db` into a Linux container would build fine and then fail at model-load time. The image trains fresh inside its own filesystem instead. |
 
 ## 4. Results
@@ -67,15 +67,19 @@ the same fixed `eval_holdout`:
 
 | | Champion (v1) | Candidate (v2) |
 |---|---|---|
-| Recall | **0.8311** | 0.8204 |
-| F1 | **0.6568** | 0.6525 |
-| ROC-AUC | 0.8611 | **0.8617** |
+| Recall | 0.8150 | **0.8311** |
+| F1 | 0.6496 | **0.6547** |
+| ROC-AUC | **0.8621** | 0.8602 |
 
-**Governance decision: not promoted.** The candidate scored *worse* on recall — the
-priority metric — so it was tagged `challenger`, not `champion`. This is the
-demo working as intended, not a disappointing result: it's evidence the promotion gate
-actually gates. A retraining pipeline that promotes every candidate unconditionally
-isn't governance, it's a rubber stamp — see ADR-006.
+**Governance decision: not promoted.** The candidate's recall is higher on paper
+(+0.016, about 6 of 373 churners), but a paired bootstrap on the same holdout puts the
+95% CI of that gain at **[−0.006, +0.038]** — it crosses zero, so the gain is
+indistinguishable from noise and v2 is tagged `challenger`, not `champion`.
+
+This gate replaced a plain `candidate > champion` comparison after the README's first
+recorded run turned out not to reproduce: with identical pinned dependencies, a
+different machine flipped which model scored higher. A promotion rule whose verdict
+depends on the machine it runs on isn't governance — see ADR-011.
 
 **API latency**, `/predict` (registry lookup already resolved at startup, in-memory
 inference only), 50 sequential requests after warmup: **p50 = 10.77ms, p95 = 11.97ms**.
@@ -93,7 +97,7 @@ pip install -r requirements-dev.txt
 #    reference at creation time, so a registry built on one machine can't be
 #    cloned onto another. CI and Docker both regenerate it fresh the same way.)
 python -m src.mlops.train              # registers v1, promotes to champion
-python -m src.mlops.pipeline           # drift-injected retrain attempt (v2, rejected)
+python -m src.mlops.pipeline           # drift-injected retrain attempt (v2, rejected by the bootstrap gate)
 python -m src.mlops.pipeline --no-drift  # demonstrates the "nothing to do" path
 
 # 3. Browse the registry (MLflow's own UI — this IS the observability dashboard, ADR-008)
@@ -128,9 +132,10 @@ at build time — every replica needs to see the same registry state.
 
 ## 7. Limitations and next steps
 
-- **`.github/workflows/retrain.yml` commits registry state back to the repo** — a
-  pragmatic choice for a single-repo portfolio demo; a real deployment would use a
-  shared MLflow tracking server so retraining doesn't require a git commit.
+- **Retraining runs on an ephemeral registry** — each `retrain.yml` run rebuilds
+  `mlflow.db` from scratch and ships it as a workflow artifact. A real deployment would
+  point at a shared MLflow tracking server (Postgres + object storage), so champion
+  history persists across runs.
 - **Pipeline logic is copied from Project 1, not shared** (ADR-001) — a deliberate
   trade-off for independent-repo portfolio structure, not an oversight.
 - **cloudpickle over skops** (ADR-004) — a security trade-off acceptable for a

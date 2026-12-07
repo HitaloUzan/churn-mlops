@@ -60,6 +60,8 @@ threshold **or** any critical feature drifts past its own threshold. See ADR-005
 the full write-up — this is the one decision in the project most worth reading before
 the rest.
 
+![Per-column drift vs. the naive trigger](docs/figures/mlops_drift.png)
+
 **Retraining run** (`src/mlops/pipeline.py`, drift injected): correctly detected
 (`trigger_reason: critical_feature`, drifted columns: `Contract`, `tenure`,
 `MonthlyCharges`), retrained a candidate on `reference + current_drifted`, evaluated on
